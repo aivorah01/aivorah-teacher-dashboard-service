@@ -1,6 +1,8 @@
 const { makeSupabaseMock } = require('../helpers/supabaseMock');
 const mockSb = makeSupabaseMock();
 jest.mock('../../services/supabase', () => mockSb.supabase);
+// The class scoping of teacher_student links has its own unit test.
+jest.mock('../../services/teacherScope', () => ({ scopeLinks: async (_teacherId, links) => links || [] }));
 
 const request = require('supertest');
 const app = require('../../index');
