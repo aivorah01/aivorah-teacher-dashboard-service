@@ -1,6 +1,7 @@
 const express  = require('express');
 const router   = express.Router();
 const supabase = require('../services/supabase');
+const { scopeLinks } = require('../services/teacherScope');
 const { client: qdrant, resolveCollection } = require('../services/qdrant');
 const { normalizeCurriculum } = require('../utils/curriculum');
 const { computeTopicStatus } = require('../utils/topicStatus');
@@ -128,10 +129,11 @@ router.get('/recent-activity/by-teacher/:teacherId', async (req, res) => {
     const limit = Math.min(parseInt(req.query.limit) || 3, 30);
     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
 
-    const { data: links } = await supabase
+    const { data: rawLinks } = await supabase
       .from('teacher_student')
       .select('student_id')
       .eq('teacher_id', teacherId ?? rawId);
+    const links = await scopeLinks(teacherId ?? rawId, rawLinks);
     const studentIds = [...new Set((links ?? []).map(l => l.student_id))];
     if (studentIds.length === 0) return res.json([]);
 
@@ -252,7 +254,7 @@ router.get('/by-teacher/:teacherId', async (req, res) => {
     // Speed: every query in this route used to run one after another (~10 round
     // trips to Supabase at ~0.25-0.6s each from Render). Queries that only need
     // the teacher id run together here; the per-student ones run together below.
-    const [{ data: links, error }, teacherTeaches, { data: teacherAssignments }] = await Promise.all([
+    const [{ data: rawLinks, error }, teacherTeaches, { data: teacherAssignments }] = await Promise.all([
       supabase
         .from('teacher_student')
         .select('student_id, subject, users!teacher_student_student_id_fkey(id, name, email, grade, section, class, school, curriculum, photo_url, created_at)')
@@ -265,6 +267,7 @@ router.get('/by-teacher/:teacherId', async (req, res) => {
     ]);
 
     if (error) return res.status(500).json({ error: error.message });
+    const links = await scopeLinks(teacherId ?? rawId, rawLinks);
     // Resolve real subjects for a given grade+curriculum from the teaches mapping.
     function subjectsForGradeCurriculum(grade, curriculum) {
       const subjects = new Set();
@@ -554,10 +557,11 @@ router.get('/by-teacher/:teacherId/insights', async (req, res) => {
     const rawId = req.params.teacherId;
     const teacherId = await resolveTeacherId(rawId);
 
-    const { data: links } = await supabase
+    const { data: rawLinks } = await supabase
       .from('teacher_student')
       .select('student_id')
       .eq('teacher_id', teacherId ?? rawId);
+    const links = await scopeLinks(teacherId ?? rawId, rawLinks);
 
     const studentIds = (links || []).map(l => l.student_id);
     if (studentIds.length === 0) return res.json({ assignments: [], challenges: [] });
@@ -732,11 +736,12 @@ router.get('/by-teacher/:teacherId/heatmap', async (req, res) => {
     const subjectFilter = req.query.subject && isRealSubject(req.query.subject) ? req.query.subject : null;
     const gradeFilter   = req.query.grade || null;
 
-    const { data: links, error } = await supabase
+    const { data: rawLinks, error } = await supabase
       .from('teacher_student')
       .select('student_id, subject, users!teacher_student_student_id_fkey(id, name, grade, section, class, curriculum, photo_url)')
       .eq('teacher_id', teacherId ?? rawId);
     if (error) return res.status(500).json({ error: error.message });
+    const links = await scopeLinks(teacherId ?? rawId, rawLinks);
 
     // Which real subjects does this teacher teach? (Staff Subject Mapping first,
     // teacher_student.subject as fallback) — same source of truth as the main
@@ -896,11 +901,12 @@ router.get('/by-teacher/:teacherId/subject-summary', async (req, res) => {
     const rawId = req.params.teacherId;
     const teacherId = await resolveTeacherId(rawId);
 
-    const { data: links, error } = await supabase
+    const { data: rawLinks, error } = await supabase
       .from('teacher_student')
       .select('student_id')
       .eq('teacher_id', teacherId ?? rawId);
     if (error) return res.status(500).json({ error: error.message });
+    const links = await scopeLinks(teacherId ?? rawId, rawLinks);
 
     const studentIds = [...new Set((links ?? []).map(l => l.student_id))];
     if (studentIds.length === 0) return res.json({ subjects: [], combined: null });
